@@ -24,6 +24,22 @@ class Oda:
         self.bloklar = {}
         self.sandiklar = {}
         self.saat = None
+        self.gizli = False
+        self.surum = ""
+
+def uyumlu(a, b):
+    return not a or not b or a.split(".")[:2] == b.split(".")[:2]
+
+
+def temiz(d):
+    ad = str(d.get("ad", "Oyuncu")).strip()[:16] or "Oyuncu"
+    try:
+        pk = [int(x) for x in d.get("pk", [])][:12]
+    except (TypeError, ValueError):
+        pk = []
+    while len(pk) < 12:
+        pk.append(0)
+    return ad, pk, str(d.get("v", ""))[:12]
 
 
 async def gonder(ws, obj):
@@ -152,10 +168,10 @@ async def isle(ws, b, d):
     elif t == "liste":
         L = [{"kod": x.kod, "ad": x.oyuncular[x.host]["ad"], "n": len(x.oyuncular), "mx": MAKS,
               "dn": x.dunya, "bas": x.basladi}
-             for x in odalar.values() if x.host in x.oyuncular][:30]
+             for x in odalar.values() if x.host in x.oyuncular and not x.gizli][:30]
         await gonder(ws, {"t": "liste", "o": L})
     elif t in ("oda_kur", "katil", "hizli") and not o:
-        ad, pk = temiz(d)
+        ad, pk, v = temiz(d)
         if t == "katil":
             hedef = odalar.get(str(d.get("kod", "")).strip().upper())
             if not hedef:
@@ -163,19 +179,18 @@ async def isle(ws, b, d):
                 return
         elif t == "oda_kur":
             hedef = yeni_oda(False)
+            hedef.gizli = bool(d.get("gizli"))
         else:
-            aday = [x for x in odalar.values() if x.otomatik and len(x.oyuncular) < MAKS]
+            aday = [x for x in odalar.values() if x.otomatik and len(x.oyuncular) < MAKS and uyumlu(x.surum, v)]
             aday.sort(key=lambda x: (x.basladi, -len(x.oyuncular)))
             hedef = aday[0] if aday else yeni_oda(True)
-        await gir(ws, b, hedef, ad, pk)
-    elif t == "baslat" and o and b["id"] == o.host:
-        await baslat(o)
-    elif t == "dunya" and o and b["id"] == o.host and not o.basladi:
-        try:
-            o.dunya = int(d["no"]) % DUNYA
-        except (KeyError, TypeError, ValueError):
+        if not uyumlu(hedef.surum, v):
+            await gonder(ws, {"t": "hata", "neden": "Sürüm uyuşmuyor (odada %s, sende %s). Güncelle." % (hedef.surum, v)})
             return
-        await yayin(o, roster(o))
+        if not hedef.surum:
+            hedef.surum = v
+        await gir(ws, b, hedef, ad, pk)
+    
 
 
 async def ws_handler(request):
